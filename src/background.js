@@ -551,6 +551,27 @@ async function archive(application, profile, result, confirmedTabId, { root = "a
   const folder = applicationFolder(application, root, new Date(), profile);
   const files = [];
 
+  let confirmationUrl = "";
+  let picture = null;
+  if (confirmedTabId) {
+    const tab = await chrome.tabs.get(confirmedTabId).catch(() => null);
+    confirmationUrl = tab?.url ?? "";
+    const lines = [
+      `Application submitted - ${application.company}${application.title ? ` - ${application.title}` : ""}`,
+      `Confirmation page: ${confirmationUrl}`,
+      `Job: ${application.sourceUrl}`,
+      `Applicant: ${profile.email}   Captured: ${new Date().toLocaleString()}`,
+    ];
+    if (result.detail?.boardSaid) lines.push(`Dice said: "${result.detail.boardSaid.slice(0, 160)}"`);
+    try {
+      picture = await captureEvidence(confirmedTabId, { lines });
+    } catch (error) {
+      log("warn", `${application.company} - the confirmation could not be photographed: ${error?.message ?? error}`);
+    } finally {
+      await closeTab(confirmedTabId);
+    }
+  }
+
   if (application.resume) {
     await save(`${folder}/${application.resumeName}`, application.resume, { type: "application/pdf" });
     files.push(application.resumeName);
@@ -585,25 +606,10 @@ async function archive(application, profile, result, confirmedTabId, { root = "a
     files.push("Job link.txt");
   }
 
-  let confirmationUrl = "";
-  if (confirmedTabId) {
-    const tab = await chrome.tabs.get(confirmedTabId).catch(() => null);
-    confirmationUrl = tab?.url ?? "";
-    const lines = [
-      `Application submitted - ${application.company}${application.title ? ` - ${application.title}` : ""}`,
-      `Confirmation page: ${confirmationUrl}`,
-      `Job: ${application.sourceUrl}`,
-      `Applicant: ${profile.email}   Captured: ${new Date().toLocaleString()}`,
-    ];
-    if (result.detail?.boardSaid) lines.push(`Dice said: "${result.detail.boardSaid.slice(0, 160)}"`);
-    try {
-      const picture = await captureEvidence(confirmedTabId, { lines });
-      const shot = `Screenshot from ${stamp()}.png`;
-      await save(`${folder}/${shot}`, picture, { type: "image/png" });
-      files.push(shot);
-    } catch (error) {
-      log("warn", `${application.company} - the confirmation could not be photographed: ${error?.message ?? error}`);
-    }
+  if (picture) {
+    const shot = `Screenshot from ${stamp()}.png`;
+    await save(`${folder}/${shot}`, picture, { type: "image/png" });
+    files.push(shot);
   }
 
   await saveJson(`${folder}/application.json`, {
@@ -822,7 +828,6 @@ async function run() {
         } catch (error) {
           log("warn", `${application.company} - could not write the application folder: ${error?.message ?? error}`);
         }
-        if (result.tabId) await closeTab(result.tabId);
         delete result.tabId;
       } else if (result.status === "dry-run") {
         try {
